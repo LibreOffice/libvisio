@@ -3303,27 +3303,53 @@ void libvisio::VSDContentCollector::_fillAndShadowProperties(const VSDFillStyle 
 
   if (gradientStops.size() >= 2)
   {
+    const unsigned char dir = style.gradient.dir.value_or(0);
+    const bool linear = !dir || dir > 13;
     styleProps.insert("draw:fill", "gradient");
-    styleProps.insert("draw:start-color", getColourString(gradientStops.front().second->colour.value()));
-    styleProps.insert("draw:end-color", getColourString(gradientStops.back().second->colour.value()));
+    // ODF's draw:start-color is where a linear gradient starts (its first stop) and the outside of
+    // a radial one (its last stop: the first one is at the centre)
+    const VSDGradientStop *const startStop = linear ? gradientStops.front().second : gradientStops.back().second;
+    const VSDGradientStop *const endStop = linear ? gradientStops.back().second : gradientStops.front().second;
+    styleProps.insert("draw:start-color", getColourString(startStop->colour.value()));
+    styleProps.insert("draw:end-color", getColourString(endStop->colour.value()));
     styleProps.remove("draw:opacity");
-    librevenge::RVNGPropertyListVector stops;
-    for (const auto &stop : gradientStops)
+
+    // Two opaque stops at the ends: the start and end colours say it all, the same way to every
+    // generator. Else the stops as a vector, in libodfgen's order: its last stop is at
+    // draw:start-color, at 1 - svg:offset from it. That is the order of a radial gradient's stops
+    // from its centre, but a linear gradient's stops are reversed (librevenge's SVG generator
+    // takes the first stop of a linear vector as the start, and draws these gradients reversed).
+    bool needVector = gradientStops.size() > 2 || gradientStops.front().first > 0.0 || gradientStops.back().first < 1.0;
+    for (const std::pair<double, const VSDGradientStop *> &stop : gradientStops)
     {
-      librevenge::RVNGPropertyList stopProps;
-      stopProps.insert("svg:offset", stop.first, librevenge::RVNG_PERCENT);
-      stopProps.insert("svg:stop-color", getColourString(stop.second->colour.value()));
-      stopProps.insert("svg:stop-opacity", 1.0 - (std::min)((std::max)(stop.second->transparency.value_or(0.0), 0.0), 1.0), librevenge::RVNG_PERCENT);
-      stops.append(stopProps);
+      if (stop.second->transparency.value_or(0.0) > 0.0)
+        needVector = true;
     }
-    unsigned char dir = style.gradient.dir.value_or(0);
-    if (!dir || dir > 13)
+    librevenge::RVNGPropertyListVector stops;
+    if (needVector)
+    {
+      for (size_t i = 0; i < gradientStops.size(); ++i)
+      {
+        const std::pair<double, const VSDGradientStop *> &stop = linear ? gradientStops[gradientStops.size() - 1 - i] : gradientStops[i];
+        librevenge::RVNGPropertyList stopProps;
+        stopProps.insert("svg:offset", linear ? 1.0 - stop.first : stop.first, librevenge::RVNG_PERCENT);
+        stopProps.insert("svg:stop-color", getColourString(stop.second->colour.value()));
+        stopProps.insert("svg:stop-opacity", 1.0 - (std::min)((std::max)(stop.second->transparency.value_or(0.0), 0.0), 1.0), librevenge::RVNG_PERCENT);
+        stops.append(stopProps);
+      }
+    }
+    if (linear)
     {
       styleProps.insert("draw:style", "linear");
       // (ODF's angle: 0 from the top down, counter-clockwise)
       double angle = std::fmod(90.0 - style.gradient.angle.value_or(M_PI / 2) * 180.0 / M_PI, 360.0);
-      styleProps.insert("draw:angle", angle < 0 ? angle + 360.0 : angle, librevenge::RVNG_GENERIC);
-      styleProps.insert("svg:linearGradient", stops);
+      if (angle < 0)
+        angle += 360.0;
+      if (angle > 360.0 - 1e-9)   // (90 degrees in radians and back: a hair below 0, not 360)
+        angle = 0.0;
+      styleProps.insert("draw:angle", angle, librevenge::RVNG_GENERIC);
+      if (needVector)
+        styleProps.insert("svg:linearGradient", stops);
     }
     else
     {
@@ -3338,7 +3364,8 @@ void libvisio::VSDContentCollector::_fillAndShadowProperties(const VSDFillStyle 
       styleProps.insert("svg:cy", cy, librevenge::RVNG_PERCENT);
       styleProps.insert("svg:r", std::sqrt((std::max)(cx, 1.0 - cx) * (std::max)(cx, 1.0 - cx) + (std::max)(cy, 1.0 - cy) * (std::max)(cy, 1.0 - cy)),
                         librevenge::RVNG_PERCENT);
-      styleProps.insert("svg:radialGradient", stops);
+      if (needVector)
+        styleProps.insert("svg:radialGradient", stops);
     }
   }
   else if (!style.pattern)
