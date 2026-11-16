@@ -92,7 +92,8 @@ EXTRA_DIST = \
 	data/testfile6.vsdx \
 	data/recursion-cycle.vsdx \
 	data/tab-short-prefix.vsdx \
-	data/gradient-fills.vsdx
+	data/gradient-fills.vsdx \
+	data/cropped-pictures.vsdx
 
 # ImportTest::testVsdMetadataTitleUtf8 checks formatted date string
 AM_TESTS_ENVIRONMENT = TZ=UTC; export TZ;

@@ -114,6 +114,181 @@ unsigned computeBMPDataOffset(librevenge::RVNGInputStream *const input, const un
   return off;
 }
 
+unsigned readBigEndian(const unsigned char *data, unsigned length)
+{
+  unsigned value = 0;
+  for (unsigned i = 0; i < length; ++i)
+    value = (value << 8) | data[i];
+  return value;
+}
+
+unsigned readLittleEndian(const unsigned char *data, unsigned length)
+{
+  unsigned value = 0;
+  for (unsigned i = length; i > 0; --i)
+    value = (value << 8) | data[i - 1];
+  return value;
+}
+
+/* The size of a bitmap when nothing scales it, in inches, as ODF consumers take it: its pixels
+ * at the resolution its header gives (PNG's pHYs in pixels per metre, JPEG's JFIF density, BMP's
+ * pixels per metre), else at 96 DPI. A picture's fo:clip is measured against this size. False
+ * for other formats (metafiles, TIFF) and broken headers.
+ */
+bool getBitmapOriginalSize(const librevenge::RVNGBinaryData &binaryData, double &width, double &height)
+{
+  const unsigned char *data = binaryData.getDataBuffer();
+  const unsigned long size = binaryData.size();
+  if (!data)
+    return false;
+  const double defaultDPI = 96.0;
+
+  // PNG: IHDR, then a pHYs chunk before the image data
+  if (size >= 24 && readBigEndian(data, 4) == 0x89504e47 && readBigEndian(data + 12, 4) == 0x49484452)
+  {
+    const unsigned pixelWidth = readBigEndian(data + 16, 4);
+    const unsigned pixelHeight = readBigEndian(data + 20, 4);
+    if (!pixelWidth || !pixelHeight)
+      return false;
+    width = pixelWidth / defaultDPI;
+    height = pixelHeight / defaultDPI;
+    unsigned long pos = 8;
+    while (pos + 8 <= size)
+    {
+      const unsigned long chunkLength = readBigEndian(data + pos, 4);
+      const unsigned chunkType = readBigEndian(data + pos + 4, 4);
+      if (chunkType == 0x49444154) // IDAT
+        break;
+      if (chunkType == 0x70485973 && chunkLength >= 9 && pos + 17 <= size) // pHYs, in pixels per metre
+      {
+        const unsigned perMetreX = readBigEndian(data + pos + 8, 4);
+        const unsigned perMetreY = readBigEndian(data + pos + 12, 4);
+        if (data[pos + 16] == 1 && perMetreX && perMetreY)
+        {
+          width = pixelWidth / (perMetreX * 0.0254);
+          height = pixelHeight / (perMetreY * 0.0254);
+        }
+        break;
+      }
+      if (size - pos < 12 || chunkLength > size - pos - 12)
+        break;
+      pos += chunkLength + 12;
+    }
+    return true;
+  }
+
+  // JPEG: a JFIF APP0 segment for the density, a start of frame segment for the size
+  if (size >= 4 && data[0] == 0xff && data[1] == 0xd8)
+  {
+    unsigned densityUnit = 0;
+    unsigned densityX = 0;
+    unsigned densityY = 0;
+    unsigned long pos = 2;
+    while (pos + 4 <= size && data[pos] == 0xff)
+    {
+      const unsigned marker = data[pos + 1];
+      if (marker == 0xff)
+      {
+        ++pos; // fill byte
+        continue;
+      }
+      if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7)) // markers without a length
+      {
+        pos += 2;
+        continue;
+      }
+      const unsigned long segmentLength = readBigEndian(data + pos + 2, 2);
+      if (segmentLength < 2 || pos + 2 + segmentLength > size)
+        return false;
+      const unsigned char *segment = data + pos + 4;
+      if (marker == 0xe0 && segmentLength >= 16 && memcmp(segment, "JFIF\0", 5) == 0)
+      {
+        densityUnit = segment[7];
+        densityX = readBigEndian(segment + 8, 2);
+        densityY = readBigEndian(segment + 10, 2);
+      }
+      else if (marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc && segmentLength >= 7)
+      {
+        const unsigned pixelHeight = readBigEndian(segment + 1, 2);
+        const unsigned pixelWidth = readBigEndian(segment + 3, 2);
+        if (!pixelWidth || !pixelHeight)
+          return false;
+        if ((densityUnit == 1 || densityUnit == 2) && densityX && densityY)
+        {
+          const double perInch = densityUnit == 1 ? 1.0 : 2.54; // dots per inch or per centimetre
+          width = pixelWidth / (densityX * perInch);
+          height = pixelHeight / (densityY * perInch);
+        }
+        else
+        {
+          width = pixelWidth / defaultDPI;
+          height = pixelHeight / defaultDPI;
+        }
+        return true;
+      }
+      else if (marker == 0xda) // start of scan before any frame
+        return false;
+      pos += 2 + segmentLength;
+    }
+    return false;
+  }
+
+  // BMP (a Visio DIB gets a file header in _handleForeignData)
+  if (size >= 26 && data[0] == 'B' && data[1] == 'M')
+  {
+    const unsigned headerSize = readLittleEndian(data + 14, 4);
+    unsigned pixelWidth = 0;
+    unsigned pixelHeight = 0;
+    unsigned perMetreX = 0;
+    unsigned perMetreY = 0;
+    if (headerSize == 12) // BITMAPCOREHEADER
+    {
+      pixelWidth = readLittleEndian(data + 18, 2);
+      pixelHeight = readLittleEndian(data + 20, 2);
+    }
+    else if (headerSize >= 40 && size >= 46)
+    {
+      pixelWidth = readLittleEndian(data + 18, 4);
+      const int signedHeight = (int)readLittleEndian(data + 22, 4); // (negative: top-down)
+      pixelHeight = signedHeight < 0 ? 0u - (unsigned)signedHeight : (unsigned)signedHeight;
+      const int signedPerMetreX = (int)readLittleEndian(data + 38, 4);
+      const int signedPerMetreY = (int)readLittleEndian(data + 42, 4);
+      if (signedPerMetreX > 0 && signedPerMetreY > 0)
+      {
+        perMetreX = (unsigned)signedPerMetreX;
+        perMetreY = (unsigned)signedPerMetreY;
+      }
+    }
+    if (!pixelWidth || !pixelHeight || (int)pixelWidth < 0)
+      return false;
+    if (perMetreX && perMetreY)
+    {
+      width = pixelWidth / (perMetreX * 0.0254);
+      height = pixelHeight / (perMetreY * 0.0254);
+    }
+    else
+    {
+      width = pixelWidth / defaultDPI;
+      height = pixelHeight / defaultDPI;
+    }
+    return true;
+  }
+
+  // GIF: no resolution
+  if (size >= 10 && memcmp(data, "GIF8", 4) == 0)
+  {
+    const unsigned pixelWidth = readLittleEndian(data + 6, 2);
+    const unsigned pixelHeight = readLittleEndian(data + 8, 2);
+    if (!pixelWidth || !pixelHeight)
+      return false;
+    width = pixelWidth / defaultDPI;
+    height = pixelHeight / defaultDPI;
+    return true;
+  }
+
+  return false;
+}
+
 } // anonymous namespace
 
 libvisio::VSDContentCollector::VSDContentCollector(
@@ -1284,8 +1459,56 @@ void libvisio::VSDContentCollector::_fillTabSet(librevenge::RVNGPropertyList &pr
 
 void libvisio::VSDContentCollector::_flushCurrentForeignData()
 {
-  double xmiddle = m_foreignOffsetX + m_foreignWidth / 2.0;
-  double ymiddle = m_foreignOffsetY + m_foreignHeight / 2.0;
+  const double eps = 1e-6;
+  // A picture larger than its shape (cropped: its offset and size beyond the shape's box)
+  const bool cropped = m_foreignOffsetX < -eps || m_foreignOffsetY < -eps || m_foreignOffsetX + m_foreignWidth > m_xform.width + eps ||
+                       m_foreignOffsetY + m_foreignHeight > m_xform.height + eps;
+
+  librevenge::RVNGPropertyList styleProps;
+
+  // The frame, in the shape's coordinates (y up). A cropped bitmap's frame is the part of it inside
+  // the shape, and fo:clip cuts the rest off, measured against the bitmap's original size.
+  double frameLeft = m_foreignOffsetX;
+  double frameBottom = m_foreignOffsetY;
+  double frameWidth = m_foreignWidth;
+  double frameHeight = m_foreignHeight;
+  double originalWidth = 0.0;
+  double originalHeight = 0.0;
+  if (cropped && m_foreignWidth > eps && m_foreignHeight > eps && getBitmapOriginalSize(m_currentForeignData, originalWidth, originalHeight))
+  {
+    const double left = (std::max)(m_foreignOffsetX, 0.0);
+    const double right = (std::min)(m_foreignOffsetX + m_foreignWidth, m_xform.width);
+    const double bottom = (std::max)(m_foreignOffsetY, 0.0);
+    const double top = (std::min)(m_foreignOffsetY + m_foreignHeight, m_xform.height);
+    if (right - left > eps && top - bottom > eps)
+    {
+      // fo:clip: rect(top, right, bottom, left), the parts of the picture cut off at each side
+      const double clips[4] =
+      {
+        (m_foreignOffsetY + m_foreignHeight - top) / m_foreignHeight * originalHeight,
+        (m_foreignOffsetX + m_foreignWidth - right) / m_foreignWidth * originalWidth,
+        (bottom - m_foreignOffsetY) / m_foreignHeight * originalHeight,
+        (left - m_foreignOffsetX) / m_foreignWidth * originalWidth
+      };
+      librevenge::RVNGString clip("rect(");
+      for (int i = 0; i < 4; ++i)
+      {
+        const std::unique_ptr<librevenge::RVNGProperty> length(librevenge::RVNGPropertyFactory::newInchProp(clips[i]));
+        if (i)
+          clip.append(", ");
+        clip.append(length->getStr());
+      }
+      clip.append(")");
+      styleProps.insert("fo:clip", clip);
+      frameLeft = left;
+      frameBottom = bottom;
+      frameWidth = right - left;
+      frameHeight = top - bottom;
+    }
+  }
+
+  double xmiddle = frameLeft + frameWidth / 2.0;
+  double ymiddle = frameBottom + frameHeight / 2.0;
 
   transformPoint(xmiddle, ymiddle);
 
@@ -1294,12 +1517,10 @@ void libvisio::VSDContentCollector::_flushCurrentForeignData()
 
   transformFlips(flipX, flipY);
 
-  librevenge::RVNGPropertyList styleProps;
-
-  m_currentForeignProps.insert("svg:x", m_scale*(xmiddle - (m_foreignWidth / 2.0)));
-  m_currentForeignProps.insert("svg:width", m_scale*m_foreignWidth);
-  m_currentForeignProps.insert("svg:y", m_scale*(ymiddle - (m_foreignHeight / 2.0)));
-  m_currentForeignProps.insert("svg:height", m_scale*m_foreignHeight);
+  m_currentForeignProps.insert("svg:x", m_scale*(xmiddle - (frameWidth / 2.0)));
+  m_currentForeignProps.insert("svg:width", m_scale*frameWidth);
+  m_currentForeignProps.insert("svg:y", m_scale*(ymiddle - (frameHeight / 2.0)));
+  m_currentForeignProps.insert("svg:height", m_scale*frameHeight);
 
   double angle = 0.0;
   transformAngle(angle);
@@ -1320,11 +1541,9 @@ void libvisio::VSDContentCollector::_flushCurrentForeignData()
 
   _appendVisibleAndPrintable(m_currentForeignProps);
 
-  // A picture larger than its shape (cropped: its offset and size beyond the shape's box) shows
-  // only inside the shape, as in Visio: the box as its clip path (libvisio:clip-path).
-  const double eps = 1e-6;
-  if (m_foreignOffsetX < -eps || m_foreignOffsetY < -eps || m_foreignOffsetX + m_foreignWidth > m_xform.width + eps ||
-      m_foreignOffsetY + m_foreignHeight > m_xform.height + eps)
+  // A cropped picture shows only inside the shape, as in Visio: the box as its clip path
+  // (libvisio:clip-path), as well as fo:clip for bitmaps.
+  if (cropped)
   {
     librevenge::RVNGPropertyListVector clip;
     const double corners[4][2] = {{0.0, 0.0}, {m_xform.width, 0.0}, {m_xform.width, m_xform.height}, {0.0, m_xform.height}};
