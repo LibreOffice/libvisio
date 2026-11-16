@@ -62,6 +62,7 @@ EXTRA_DIST = \
 	data/color-boxes.vsdx \
 	data/dwg.vsd \
 	data/dwg.vsdx \
+	data/fdo73908.vsd \
 	data/fdo86664.vsdx \
 	data/fdo86729-ms1252.vsd \
 	data/fdo86729-utf8.vsd \

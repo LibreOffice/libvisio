@@ -239,6 +239,7 @@ class ImportTest : public CPPUNIT_NS::TestFixture
 
   CPPUNIT_TEST(testVsdxPageSelfReferenceCycle);
   CPPUNIT_TEST(testVsdxTabRowShortPrefix);
+  CPPUNIT_TEST(testVsdChunkLengthAfterNestedStreams);
 
   CPPUNIT_TEST_SUITE_END();
 
@@ -276,6 +277,7 @@ class ImportTest : public CPPUNIT_NS::TestFixture
 
   void testVsdxPageSelfReferenceCycle();
   void testVsdxTabRowShortPrefix();
+  void testVsdChunkLengthAfterNestedStreams();
 
   xmlBufferPtr m_buffer;
   xmlDocPtr m_doc;
@@ -759,6 +761,26 @@ void ImportTest::testVsdxPageSelfReferenceCycle()
 
   CPPUNIT_ASSERT(xmlTextWriterEndDocument(writer) >= 0);
   xmlFreeTextWriter(writer);
+}
+
+// The end of a chunk is its start plus its own length, not the length of the last chunk read in
+// its nested streams: the page was empty.
+void ImportTest::testVsdChunkLengthAfterNestedStreams()
+{
+  m_doc = parse("fdo73908.vsd", m_buffer);
+  xmlXPathObjectPtr pathCount = getXPathNode(m_doc, "count(/document/page//drawPath)");
+  CPPUNIT_ASSERT(pathCount);
+  CPPUNIT_ASSERT_EQUAL(25.0, pathCount->floatval);
+  xmlXPathFreeObject(pathCount);
+  // the page's first and last texts
+  xmlXPathObjectPtr firstText = getXPathNode(m_doc, "count(/document/page//insertText[.='Process'])");
+  CPPUNIT_ASSERT(firstText);
+  CPPUNIT_ASSERT_EQUAL(1.0, firstText->floatval);
+  xmlXPathFreeObject(firstText);
+  xmlXPathObjectPtr lastText = getXPathNode(m_doc, "count(/document/page//insertText[.='Alicat Remote Panel'])");
+  CPPUNIT_ASSERT(lastText);
+  CPPUNIT_ASSERT_EQUAL(1.0, lastText->floatval);
+  xmlXPathFreeObject(lastText);
 }
 
 CPPUNIT_TEST_SUITE_REGISTRATION(ImportTest);

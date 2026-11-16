@@ -446,11 +446,13 @@ void libvisio::VSDParser::handleChunks(librevenge::RVNGInputStream *input, unsig
       return;
     m_header.level += level;
     const unsigned long start = input->tell();
+    // (taken before handleChunk: the chunks it reads in nested streams overwrite m_header)
+    const uint64_t length = static_cast<uint64_t>(m_header.dataLength) + m_header.trailer;
 
     _handleLevelChange(m_header.level);
     VSD_DEBUG_MSG(("VSDParser::handleChunks - parsing chunk type 0x%x\n", m_header.chunkType));
     handleChunk(input);
-    seekPast(input, start, static_cast<uint64_t>(m_header.dataLength) + m_header.trailer);
+    seekPast(input, start, length);
   }
 }
 
