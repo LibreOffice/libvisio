@@ -137,7 +137,7 @@ struct VSDOptionalFillStyle
   VSDOptionalFillStyle() :
     fgColour(), bgColour(), pattern(), fgTransparency(), bgTransparency(), shadowFgColour(),
     shadowPattern(), shadowOffsetX(), shadowOffsetY(), qsFillColour(), qsShadowColour(),
-    qsFillMatrix(), variationColorIndex(), variationStyleIndex() {}
+    qsFillMatrix(), variationColorIndex(), variationStyleIndex(), gradient() {}
   VSDOptionalFillStyle(const std::optional<Colour> &fgc, const std::optional<Colour> &bgc,
                        const std::optional<unsigned char> &p, const std::optional<double> &fga,
                        const std::optional<double> &bga, const std::optional<Colour> &sfgc,
@@ -148,7 +148,7 @@ struct VSDOptionalFillStyle
     fgColour(fgc), bgColour(bgc), pattern(p), fgTransparency(fga), bgTransparency(bga),
     shadowFgColour(sfgc), shadowPattern(shp), shadowOffsetX(shX), shadowOffsetY(shY),
     qsFillColour(qsFc), qsShadowColour(qsSc), qsFillMatrix(qsFm), variationColorIndex(vCIn),
-    variationStyleIndex(vSIn) {}
+    variationStyleIndex(vSIn), gradient() {}
   void override(const VSDOptionalFillStyle &style)
   {
     ASSIGN_OPTIONAL(style.pattern, pattern);
@@ -191,14 +191,14 @@ struct VSDFillStyle
     : fgColour(), bgColour(0xff, 0xff, 0xff, 0), pattern(0), fgTransparency(0),
       bgTransparency(0), shadowFgColour(),  shadowPattern(0), shadowOffsetX(0),
       shadowOffsetY(0), qsFillColour(100), qsShadowColour(100), qsFillMatrix(-1),
-      variationColorIndex(0), variationStyleIndex(0) {}
+      variationColorIndex(0), variationStyleIndex(0), gradient() {}
   VSDFillStyle(const Colour &fgc, const Colour &bgc, unsigned char p,
                double fga, double bga, const Colour &sfgc, unsigned char shp,
                double shX, double shY, long qsFc, long qsSc, long qsFm, unsigned vCIn, unsigned vSIn)
     : fgColour(fgc), bgColour(bgc), pattern(p), fgTransparency(fga), bgTransparency(bga),
       shadowFgColour(sfgc), shadowPattern(shp), shadowOffsetX(shX), shadowOffsetY(shY),
       qsFillColour(qsFc), qsShadowColour(qsSc), qsFillMatrix(qsFm), variationColorIndex(vCIn),
-      variationStyleIndex(vSIn) {}
+      variationStyleIndex(vSIn), gradient() {}
   void override(const VSDOptionalFillStyle &style, const VSDXTheme *theme)
   {
     ASSIGN_OPTIONAL(style.pattern, pattern);
