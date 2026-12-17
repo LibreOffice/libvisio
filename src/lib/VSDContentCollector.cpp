@@ -1541,28 +1541,6 @@ void libvisio::VSDContentCollector::_flushCurrentForeignData()
 
   _appendVisibleAndPrintable(m_currentForeignProps);
 
-  // A cropped picture shows only inside the shape, as in Visio: the box as its clip path
-  // (libvisio:clip-path), as well as fo:clip for bitmaps.
-  if (cropped)
-  {
-    librevenge::RVNGPropertyListVector clip;
-    const double corners[4][2] = {{0.0, 0.0}, {m_xform.width, 0.0}, {m_xform.width, m_xform.height}, {0.0, m_xform.height}};
-    for (int i = 0; i < 4; ++i)
-    {
-      double x = corners[i][0], y = corners[i][1];
-      transformPoint(x, y);
-      librevenge::RVNGPropertyList node;
-      node.insert("librevenge:path-action", i ? "L" : "M");
-      node.insert("svg:x", m_scale * x);
-      node.insert("svg:y", m_scale * y);
-      clip.append(node);
-    }
-    librevenge::RVNGPropertyList close;
-    close.insert("librevenge:path-action", "Z");
-    clip.append(close);
-    m_currentForeignProps.insert("libvisio:clip-path", clip);
-  }
-
   if (m_currentForeignData.size() && m_currentForeignProps["librevenge:mime-type"] && m_foreignWidth != 0.0 && m_foreignHeight != 0.0)
   {
     m_shapeOutputDrawing->addStyle(styleProps);
